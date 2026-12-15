@@ -1,5 +1,5 @@
 {
-  "name": "magpie-qwenwork-unified",
+  "name": "magpie-qwenwork",
   "version": "1.0.0",
   "description": "QwenWork CN+Global unified provider for magpie: device flow, PAT, token import, live catalog, T1->T2 MaaS relay, quota, and local red-team tools.",
   "type": "module",
@@ -24,7 +24,7 @@
   ],
   "license": "MIT",
   "magpie": {
-    "name": "千问办公 QwenWork 聚合版",
+    "name": "千问办公 QwenWork",
     "summary": {
       "en": "One plugin serving QwenWork CN and Global: device flow/PAT/token import, live catalog, fast MaaS relay, quota, red-team self-tests.",
       "zh": "一个插件同时服务千问办公国内版与国际版：设备码/PAT/令牌导入、动态模型目录、MaaS 快速转发、额度卡与本地红队自检。"

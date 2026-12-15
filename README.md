@@ -1,10 +1,10 @@
-# 千问办公 CN + Intl 聚合 magpie 插件
+# 千问办公 QwenWork
 
-状态：源码与测试已就绪，位置：`D:\DSH NEXT\Harness\workspace\default-workspace\magpie-qwenwork-unified`。当前会话按约束未执行 `magpie plugin add`、未改用户配置、未重启 magpie。
+状态：源码与测试已就绪，位置：`D:\DSH NEXT\Harness\workspace\default-workspace\magpie-qwenwork`。仓库与包名已改为 `magpie-qwenwork`，装机副本和注册表已同步；重启 magpie 后新名称生效。
 
 ## 交付内容
 
-- 一个 npm 包：`magpie-qwenwork-unified@1.0.0`。
+- 一个 npm 包：`magpie-qwenwork@1.0.0`。
 - 两个真实插件工厂：`QwenWorkAuthPlugin` → `qwenwork`，`QwenWorkIntlAuthPlugin` → `qwenwork-intl`。
 - 为什么不是单工厂：本机 `magpie 0.1.6157` 的加载规则把每个导出的函数注册为插件；`auth.provider` 是单值，两个站点必须各自绑定一个 provider id、独立 auth/usage/models 生命周期和凭据隔离。辅助函数放在 `_internal` 导出，属于官方允许的内部测试面。
 - 登录：`SITE_CN` / `SITE_INTL` 官方设备码（PKCE）、PAT、access/refresh 导入；凭据按 provider id 隔离。

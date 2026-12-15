@@ -51,8 +51,46 @@ import {
 const ICON =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4NCiAgPGRlZnM+DQogICAgPGxpbmVhckdyYWRpZW50IGlkPSJxdy1yaW5nLWdyYWQiIHgxPSI3IiB5MT0iNiIgeDI9IjI5IiB5Mj0iMzAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4NCiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0RjZFRjciIC8+DQogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiM3QjUyRUMiIC8+DQogICAgPC9saW5lYXJHcmFkaWVudD4NCiAgICA8bWFzayBpZD0icXctY3V0b3V0Ij4NCiAgICAgIDxyZWN0IHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgZmlsbD0iI0ZGRkZGRiIgLz4NCiAgICAgIDxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSI1LjUiIGZpbGw9IiMwMDAwMDAiIC8+DQogICAgPC9tYXNrPg0KICA8L2RlZnM+DQogIDxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSIxMC41IiBmaWxsPSJ1cmwoI3F3LXJpbmctZ3JhZCkiIG1hc2s9InVybCgjcXctY3V0b3V0KSIgLz4NCiAgPHBhdGggZD0iTTIyLjIgMjIuMkwyNy44IDI3LjgiIHN0cm9rZT0iIzdCNTJFQyIgc3Ryb2tlLXdpZHRoPSIzLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgLz4NCiAgPGNpcmNsZSBjeD0iMjYuNSIgY3k9IjkuNSIgcj0iMi4yIiBmaWxsPSIjNEY2RUY3IiAvPg0KPC9zdmc+DQo=';
 
-const plainFetch = (_endpoint: string, url: string, init: RequestInit): Promise<Response> =>
-  fetch(url, init);
+type FetchImpl = (endpoint: string, url: string, init: RequestInit) => Promise<Response>;
+
+function isNetworkReset(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'AbortError' || (error as any).code === 20) return false;
+  const text = `${(error as any).code ?? ''} ${error.message}`;
+  return /socket connection was closed|ECONNRESET|ECONNREFUSED|UND_ERR|fetch failed|EPIPE|ETIMEDOUT|TLS|handshake/i.test(
+    text,
+  );
+}
+
+/**
+ * Build the transport for this plugin instance.
+ * - `options.proxy === 'direct'`: always bypass the host HTTP(S)_PROXY.
+ * - `options.proxy === 'proxy'`: always use it.
+ * - default: use it, but retry an idempotent GET once with a direct connection
+ *   when the proxy drops the socket before the reply (domestic gateways behind
+ *   a foreign proxy commonly trip this).
+ */
+function makeFetch(options: any): FetchImpl {
+  const directFetch = (url: string, init: RequestInit) =>
+    fetch(url, { ...(init as any), proxy: '' } as any);
+  const normalFetch = (url: string, init: RequestInit) => fetch(url, init);
+  const mode = options?.proxy;
+  if (mode === 'direct' || mode === 'off') {
+    return (_endpoint, url, init) => directFetch(url, init);
+  }
+  if (mode === 'proxy' || mode === 'on') {
+    return (_endpoint, url, init) => normalFetch(url, init);
+  }
+  return async (_endpoint, url, init) => {
+    try {
+      return await normalFetch(url, init);
+    } catch (error) {
+      const method = String(init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && isNetworkReset(error)) return directFetch(url, init);
+      throw error;
+    }
+  };
+}
 
 function failed(error: unknown, signIn?: 'expired'): Error {
   const message = redactSecrets(error, 300);
@@ -77,12 +115,13 @@ async function renewT1(
   auth: MagpieAuth,
   cred: StoredCredential,
   siteId: SiteId,
+  fetchImpl: FetchImpl,
 ): Promise<StoredCredential> {
   const parsed = await refreshDeviceToken({
     siteId,
     endpoint: safeGatewayOrigin(cred, siteId),
     credential: cred,
-    fetchImpl: globalThis.fetch,
+    fetchImpl,
   });
   const next: StoredCredential = {
     ...cred,
@@ -106,8 +145,9 @@ function createSitePlugin(siteId: SiteId) {
   const site = siteOf(siteId);
   const providerId = site.provider;
 
-  return async (input: any) => {
+  return async (input: any, options?: any) => {
     const client = input?.client;
+    const fetchImpl = makeFetch(options);
 
     /** Current account credential, or undefined when signed out. */
     const currentCredential = async (getAuth: () => Promise<MagpieAuth | undefined>) => {
@@ -246,7 +286,7 @@ function createSitePlugin(siteId: SiteId) {
                     siteId,
                     endpoint: site.gateway,
                     credential: cred,
-                    fetchImpl: globalThis.fetch,
+                    fetchImpl,
                     signal: opts?.signal,
                   });
                   cred = {
@@ -269,7 +309,7 @@ function createSitePlugin(siteId: SiteId) {
                   siteId,
                   endpoint: site.gateway,
                   token: cred.token,
-                  fetchImpl: plainFetch,
+                  fetchImpl,
                   signal: opts?.signal,
                 });
                 cred = normalizeCredential(
@@ -324,7 +364,7 @@ function createSitePlugin(siteId: SiteId) {
                 identityScopeKey: deriveIdentityScopeKey(live.cred, endpoint),
               };
             },
-            fetchImpl: plainFetch,
+            fetchImpl,
           });
 
           // Discover the MaaS base URL up front; fall back to the gateway and
@@ -351,7 +391,7 @@ function createSitePlugin(siteId: SiteId) {
               // this, but keep an in-fetch expiry check as well.
               if (isTokenExpired(live.cred) && live.cred.refreshToken !== '') {
                 try {
-                  const next = await renewT1(client, providerId, live.auth!, live.cred, siteId);
+                  const next = await renewT1(client, providerId, live.auth!, live.cred, siteId, fetchImpl);
                   live = { auth: live.auth, cred: next };
                 } catch (error) {
                   if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));
@@ -389,7 +429,7 @@ function createSitePlugin(siteId: SiteId) {
               siteId,
               endpoint: safeGatewayOrigin(cred, siteId),
               credential: cred,
-              fetchImpl: globalThis.fetch,
+              fetchImpl,
             });
             const expiresMs = parsed.expiresAt !== null ? Date.parse(parsed.expiresAt) : NaN;
             return {
@@ -412,7 +452,7 @@ function createSitePlugin(siteId: SiteId) {
               siteId,
               endpoint: safeGatewayOrigin(cred, siteId),
               token: cred.token,
-              fetchImpl: plainFetch,
+              fetchImpl,
             });
             return overviewToUsage(overview);
           } catch (error) {
@@ -435,7 +475,7 @@ function createSitePlugin(siteId: SiteId) {
               siteId,
               endpoint: safeGatewayOrigin(cred, siteId),
               token: cred.token,
-              fetchImpl: plainFetch,
+              fetchImpl,
             });
             const mapped = mapCatalog(snapshot);
             return mapped ?? provider.models;
