@@ -15,7 +15,9 @@ describe('plugin entry contract', () => {
     const intl = await mod.QwenWorkIntlAuthPlugin(fakeInput, {});
     expect(cn.auth.provider).toBe('qwenwork');
     expect(intl.auth.provider).toBe('qwenwork-intl');
-    expect(Object.keys(cn.tool).sort()).toEqual(['qw_config', 'qw_diag', 'qw_redteam', 'qw_selftest']);
+    expect(cn.tool).toBeUndefined();
+    expect(intl.tool).toBeUndefined();
+    expect(Object.keys(mod._internal).sort()).toEqual(['createSitePlugin', 'sites']);
     const cfg: any = {};
     await cn.config(cfg);
     await intl.config(cfg);

@@ -1,4 +1,3 @@
-import { createTools } from './src/tools.js';
 /**
  * magpie / OpenCode provider plugin for QwenWork (千问办公), ported from
  * AlaIchhe/dsh-qwenwork-connect v2.0.0 (DSH plugin).
@@ -36,7 +35,6 @@ import { fetchAccountOverview } from './src/protocol/account/account-api.js';
 import { buildMaasRequestHeaders } from './src/protocol/headers.js';
 import { QwenError, QwenErrorCode, redactSecrets } from './src/protocol/errors.js';
 import { siteOf, type SiteId } from './src/shared/sites.js';
-import { createTools } from './src/tools.js';
 import {
   authToCredential,
   buildTargetUrl,
@@ -172,15 +170,6 @@ function createSitePlugin(siteId: SiteId) {
         provider: providerId,
         icon: ICON,
         refreshLead: 5 * 60 * 1000,
-        options: [
-          {
-            key: 'redteam',
-            label: 'Red-team diagnostics',
-            description: 'Enable local, non-destructive self-tests and diagnostics tools for this provider.',
-            default: false,
-            placement: 'top',
-          },
-        ],
         methods: [
           {
             type: 'oauth',
@@ -498,14 +487,10 @@ function createSitePlugin(siteId: SiteId) {
   };
 }
 
-export const QwenWorkAuthPlugin = async (input: any, options: any) => {
-  const base = await createSitePlugin('cn')(input, options);
-  return { ...base, tool: createTools([{ id: 'cn' as const, provider: 'qwenwork', gateway: siteOf('cn').gateway }, { id: 'intl' as const, provider: 'qwenwork-intl', gateway: siteOf('intl').gateway }]) };
-};
+export const QwenWorkAuthPlugin = createSitePlugin('cn');
 export const QwenWorkIntlAuthPlugin = createSitePlugin('intl');
 
 export const _internal = {
   createSitePlugin,
-  createTools,
   sites: { cn: siteOf('cn'), intl: siteOf('intl') },
 };

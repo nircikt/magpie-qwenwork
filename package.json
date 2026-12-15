@@ -1,7 +1,7 @@
 {
   "name": "magpie-qwenwork",
-  "version": "1.0.0",
-  "description": "QwenWork CN+Global unified provider for magpie: device flow, PAT, token import, live catalog, T1->T2 MaaS relay, quota, and local red-team tools.",
+  "version": "1.1.0",
+  "description": "QwenWork CN+Global unified provider for magpie: device flow, PAT, token import, live catalog, T1->T2 MaaS relay and quota.",
   "type": "module",
   "main": "./index.ts",
   "files": [
@@ -10,6 +10,7 @@
     "src/",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "keywords": [
@@ -26,8 +27,8 @@
   "magpie": {
     "name": "千问办公 QwenWork",
     "summary": {
-      "en": "One plugin serving QwenWork CN and Global: device flow/PAT/token import, live catalog, fast MaaS relay, quota, red-team self-tests.",
-      "zh": "一个插件同时服务千问办公国内版与国际版：设备码/PAT/令牌导入、动态模型目录、MaaS 快速转发、额度卡与本地红队自检。"
+      "en": "One plugin serving QwenWork CN and Global: device flow/PAT/token import, live catalog, fast MaaS relay and quota.",
+      "zh": "一个插件同时服务千问办公国内版与国际版：设备码/PAT/令牌导入、动态模型目录、MaaS 快速转发与额度卡。"
     },
     "maxConcurrency": 4,
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4NCiAgPGRlZnM+DQogICAgPGxpbmVhckdyYWRpZW50IGlkPSJxdy1yaW5nLWdyYWQiIHgxPSI3IiB5MT0iNiIgeDI9IjI5IiB5Mj0iMzAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4NCiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0RjZFRjciIC8+DQogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiM3QjUyRUMiIC8+DQogICAgPC9saW5lYXJHcmFkaWVudD4NCiAgICA8bWFzayBpZD0icXctY3V0b3V0Ij4NCiAgICAgIDxyZWN0IHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgZmlsbD0iI0ZGRkZGRiIgLz4NCiAgICAgIDxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSI1LjUiIGZpbGw9IiMwMDAwMDAiIC8+DQogICAgPC9tYXNrPg0KICA8L2RlZnM+DQogIDxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSIxMC41IiBmaWxsPSJ1cmwoI3F3LXJpbmctZ3JhZCkiIG1hc2s9InVybCgjcXctY3V0b3V0KSIgLz4NCiAgPHBhdGggZD0iTTIyLjIgMjIuMkwyNy44IDI3LjgiIHN0cm9rZT0iIzdCNTJFQyIgc3Ryb2tlLXdpZHRoPSIzLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgLz4NCiAgPGNpcmNsZSBjeD0iMjYuNSIgY3k9IjkuNSIgcj0iMi4yIiBmaWxsPSIjNEY2RUY3IiAvPg0KPC9zdmc+DQo="
