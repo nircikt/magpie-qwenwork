@@ -382,6 +382,41 @@ describe('plugin auth.checkin', () => {
     expect(result.outcome).toBe('done');
   });
 
+  test('renews T1 when only the wallet check returns 401 and the growth-card route is absent', async () => {
+    const auth = freshAuth();
+    const writes: any[] = [];
+    let renewals = 0;
+    let renewed = false;
+    installFetch((url, init) => {
+      if (url === STATUS_URL) return new Response('404 page not found', { status: 404 });
+      if (url === REFRESH_URL) {
+        renewals += 1;
+        renewed = true;
+        return json({
+          data: { device_token: 'at-walletnew-2', refresh_token: 'rt-walletnew-2', expires_in: 3600 },
+        });
+      }
+      if (url.startsWith(WALLETS_URL)) {
+        const authHeader = String(new Headers(init.headers).get('authorization') ?? '');
+        if (!renewed || authHeader === `Bearer ${auth.access}`) return json({ errorCode: 'INVALID_TOKEN' }, 401);
+        return json({
+          code: 'ok',
+          data: { active_wallets: { wallets: [{ balance: 100, valid_to: '2026-12-24 00:00:00' }] } },
+        });
+      }
+      return undefined;
+    });
+    const plugin = await createPlugin(
+      { now: testClock },
+      { auth: { set: async (arg: any) => writes.push(arg) } },
+    );
+    const result = await plugin.auth.checkin(async () => auth, { id: 'qwenwork' });
+    expect(renewals).toBe(1);
+    expect(writes.length).toBe(1);
+    expect(result.outcome).toBe('done');
+    expect(result.message).toContain('自动发放');
+  });
+
   test('reports failed on upstream errors and expired sign-in on refresh rejection', async () => {
     installFetch((url) => {
       if (url === STATUS_URL) return json({ message: 'server busy' }, 500);

@@ -575,7 +575,10 @@ function createSitePlugin(siteId: SiteId) {
                   fetchImpl,
                 }).then(
                   (payload) => ({ ok: true as const, credits: dailyWalletCredits(payload, now()) }),
-                  (error: unknown) => ({ ok: false as const, error }),
+                  (error: unknown) => {
+                    if (isAuthFailure(error)) throw error;
+                    return { ok: false as const, error };
+                  },
                 ),
                 runGrowthCardCheckin({
                   siteId,
