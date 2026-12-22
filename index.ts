@@ -90,6 +90,24 @@ function makeFetch(options: any): FetchImpl {
   };
 }
 
+/**
+ * Adapter for protocol modules whose `fetchImpl` follows the standard
+ * `fetch(input, init)` signature; routes them through the 3-arg transport
+ * (proxy options + direct fallback) instead of passing the init object as URL.
+ */
+function asWebFetch(fetchImpl: FetchImpl): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    let endpoint = '';
+    try {
+      endpoint = new URL(url).origin;
+    } catch {
+      /* keep empty endpoint for malformed URLs */
+    }
+    return fetchImpl(endpoint, url, init ?? {});
+  }) as typeof fetch;
+}
+
 function failed(error: unknown, signIn?: 'expired'): Error {
   const message = redactSecrets(error, 300);
   return signIn === undefined ? new Error(message) : expiredError(message);
@@ -113,13 +131,13 @@ async function renewT1(
   auth: MagpieAuth,
   cred: StoredCredential,
   siteId: SiteId,
-  fetchImpl: FetchImpl,
+  webFetch: typeof fetch,
 ): Promise<StoredCredential> {
   const parsed = await refreshDeviceToken({
     siteId,
     endpoint: safeGatewayOrigin(cred, siteId),
     credential: cred,
-    fetchImpl,
+    fetchImpl: webFetch,
   });
   const next: StoredCredential = {
     ...cred,
@@ -146,6 +164,7 @@ function createSitePlugin(siteId: SiteId) {
   return async (input: any, options?: any) => {
     const client = input?.client;
     const fetchImpl = makeFetch(options);
+    const webFetch = asWebFetch(fetchImpl);
 
     /** Current account credential, or undefined when signed out. */
     const currentCredential = async (getAuth: () => Promise<MagpieAuth | undefined>) => {
@@ -192,6 +211,7 @@ function createSitePlugin(siteId: SiteId) {
                     siteId,
                     nonce,
                     verifier,
+                    fetchImpl: webFetch,
                     signal: opts?.signal,
                   });
                   const cred = credentialFromPollPayload(payload, { siteId, machineId });
@@ -223,6 +243,7 @@ function createSitePlugin(siteId: SiteId) {
                   siteId,
                   personalToken: pat,
                   machineId: crypto.randomUUID(),
+                  fetchImpl: webFetch,
                   signal: opts?.signal,
                 });
                 return {
@@ -275,7 +296,7 @@ function createSitePlugin(siteId: SiteId) {
                     siteId,
                     endpoint: site.gateway,
                     credential: cred,
-                    fetchImpl,
+                    fetchImpl: webFetch,
                     signal: opts?.signal,
                   });
                   cred = {
@@ -380,7 +401,7 @@ function createSitePlugin(siteId: SiteId) {
               // this, but keep an in-fetch expiry check as well.
               if (isTokenExpired(live.cred) && live.cred.refreshToken !== '') {
                 try {
-                  const next = await renewT1(client, providerId, live.auth!, live.cred, siteId, fetchImpl);
+                  const next = await renewT1(client, providerId, live.auth!, live.cred, siteId, webFetch);
                   live = { auth: live.auth, cred: next };
                 } catch (error) {
                   if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));
@@ -397,7 +418,7 @@ function createSitePlugin(siteId: SiteId) {
                   sessionId: session.sessionId,
                 });
                 for (const [key, value] of Object.entries(maasHeaders)) headers.set(key, value);
-                return fetch(url, { ...init, headers });
+                return fetchImpl(session.baseUrl, url, { ...init, headers });
               };
 
               const response = await doFetch();
@@ -418,13 +439,16 @@ function createSitePlugin(siteId: SiteId) {
               siteId,
               endpoint: safeGatewayOrigin(cred, siteId),
               credential: cred,
-              fetchImpl,
+              fetchImpl: webFetch,
             });
             const expiresMs = parsed.expiresAt !== null ? Date.parse(parsed.expiresAt) : NaN;
+            const refreshExpiresMs =
+              parsed.refreshTokenExpiresAt !== null ? Date.parse(parsed.refreshTokenExpiresAt) : NaN;
             return {
               access: parsed.token,
               refresh: parsed.refreshToken ?? cred.refreshToken,
               ...(Number.isFinite(expiresMs) ? { expires: expiresMs } : {}),
+              ...(Number.isFinite(refreshExpiresMs) ? { refreshTokenExpiresAt: refreshExpiresMs } : {}),
             };
           } catch (error) {
             if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));

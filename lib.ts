@@ -19,6 +19,7 @@ export interface MagpieAuth {
   readonly access?: string;
   readonly refresh?: string;
   readonly expires?: number;
+  readonly refreshTokenExpiresAt?: number | string;
   readonly key?: string;
   readonly accountId?: string;
   readonly gatewayOrigin?: string;
@@ -47,6 +48,7 @@ export function authToCredential(auth: MagpieAuth | undefined, siteId: SiteId): 
       token,
       refreshToken: typeof auth.refresh === 'string' ? auth.refresh : '',
       expiresAt: typeof auth.expires === 'number' && auth.expires > 0 ? auth.expires : undefined,
+      refreshTokenExpiresAt: auth.refreshTokenExpiresAt,
       loginDeviceId: auth.loginDeviceId ?? '',
       loginMethod: auth.loginMethod === 'pat' ? 'pat' : 'device-flow',
       accountTarget: auth.accountTarget === 'biz' || auth.accountTarget === 'c' ? auth.accountTarget : undefined,
@@ -66,10 +68,13 @@ export function authToCredential(auth: MagpieAuth | undefined, siteId: SiteId): 
 /** Fields to persist alongside a successful login (magpie keeps extra fields). */
 export function credentialToAuthFields(cred: StoredCredential): Record<string, unknown> {
   const expiresMs = cred.expiresAt !== null ? Date.parse(cred.expiresAt) : NaN;
+  const refreshExpiresMs =
+    cred.refreshTokenExpiresAt !== null ? Date.parse(cred.refreshTokenExpiresAt) : NaN;
   return {
     access: cred.token,
     refresh: cred.refreshToken,
     ...(Number.isFinite(expiresMs) ? { expires: expiresMs } : {}),
+    ...(Number.isFinite(refreshExpiresMs) ? { refreshTokenExpiresAt: refreshExpiresMs } : {}),
     accountId: cred.user.email ?? cred.user.username ?? cred.user.id ?? undefined,
     accountTarget: cred.accountTarget,
     userId: cred.user.id,

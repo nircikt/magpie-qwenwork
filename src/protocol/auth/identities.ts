@@ -76,7 +76,7 @@ export async function fetchAuthIdentities(options: {
   readonly siteId: SiteId;
   readonly endpoint: string;
   readonly credential: StoredCredential;
-  readonly fetchImpl: typeof fetch;
+  readonly fetchImpl: (endpoint: string, url: string, init: RequestInit) => Promise<Response>;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }): Promise<IdentityItem[]> {
@@ -92,7 +92,7 @@ export async function fetchAuthIdentities(options: {
   let response: Response;
   let text: string;
   try {
-    response = await fetchImpl(`${endpoint}${AUTH_IDENTITIES_PATH}`, {
+    response = await fetchImpl(endpoint, `${endpoint}${AUTH_IDENTITIES_PATH}`, {
       method: 'GET',
       headers: buildGatewayClientHeaders(site, { token: credential.token }),
       signal,
@@ -145,7 +145,7 @@ export async function switchAuthIdentity(options: {
   readonly endpoint: string;
   readonly credential: StoredCredential;
   readonly target: SwitchIdentityTarget;
-  readonly fetchImpl: typeof fetch;
+  readonly fetchImpl: (endpoint: string, url: string, init: RequestInit) => Promise<Response>;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly now?: number;
@@ -172,7 +172,7 @@ export async function switchAuthIdentity(options: {
   let response: Response;
   let text: string;
   try {
-    response = await fetchImpl(`${endpoint}${AUTH_SWITCH_PATH}`, {
+    response = await fetchImpl(endpoint, `${endpoint}${AUTH_SWITCH_PATH}`, {
       method: 'POST',
       headers: {
         ...buildGatewayClientHeaders(site, { token: credential.token }),
