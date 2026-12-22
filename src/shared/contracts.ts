@@ -5,10 +5,10 @@
 import type { ApiProtocol } from './catalog.js';
 import { SITE_CN, normalizeSiteId, type SiteId } from './sites.js';
 
-export const PLUGIN_PACKAGE_NAME = 'dsh-qwenwork-connect';
+export const PLUGIN_PACKAGE_NAME = 'magpie-qwenwork';
 export const PLUGIN_CORDIS_NAME = 'llm-qwenwork';
 
-export const ROUTE_PREFIX = '/plugins/dsh-qwenwork-connect';
+export const ROUTE_PREFIX = '/plugins/magpie-qwenwork';
 export const STATUS_PATH = `${ROUTE_PREFIX}/status`;
 export const LOGIN_START_PATH = `${ROUTE_PREFIX}/login/start`;
 export const LOGIN_STATUS_PATH = `${ROUTE_PREFIX}/login/status`;

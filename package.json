@@ -1,7 +1,7 @@
 {
   "name": "magpie-qwenwork",
-  "version": "1.1.1",
-  "description": "QwenWork CN+Global unified provider for magpie: device flow, PAT, token import, live catalog, T1->T2 MaaS relay and quota.",
+  "version": "1.2.0",
+  "description": "QwenWork CN+Global unified provider for magpie: device flow, PAT, token import, live catalog, T1->T2 MaaS relay, single-flight auto renewal, catalog/usage caching and quota.",
   "type": "module",
   "main": "./index.ts",
   "files": [

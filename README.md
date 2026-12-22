@@ -12,10 +12,15 @@ magpie provider on qwenwork-intl
 
 ## 功能
 
-- 登录：官方设备码（PKCE）、PAT、Access / Refresh Token 导入；凭据按 provider id 隔离。
+- 登录：官方设备码（PKCE）、PAT、Access / Refresh Token 导入；凭据按 provider id 隔离，`gatewayOrigin` 随登录记录持久化。
 - 转发：T1 → T2 MaaS 单飞 broker；401 精准失效重试一次；SSE 原样透传；错误码与脱敏统一。
-- 目录与额度：动态模型目录、额度卡、令牌自动续期与会话头。
+- 自动续期：单飞刷新（并发续期合并为一次请求，成功结果在 `refreshReplayMs` 内可回放，适配 refresh token 单次使用）；按 JWT 有效期 30% 自适应提前续期（60s–48h）；refresh token 过期时前置拒绝并标记 `signIn:'expired'`；`loader`、`usage`、`models` 就地续期并通过 `client.auth.set` 持久化。
+- 模型目录：拉取线上模型目录并缓存（`catalogTtlMs`，默认 10 分钟），过期后先返回旧目录并在后台刷新；跳过仅支持 Gemini 协议的条目；接口失败时回退内置模型列表。
+- 额度：额度卡响应缓存（`usageCacheMs`，默认 60 秒）并合并并发请求；非鉴权失败短缓存 5 秒，鉴权失败不缓存。
+- 传输：`options.proxy` 控制代理模式；`'direct'` 时直连，POST 遇网络/代理错误自动回退直连，GET 重置同样回退。
+- 会话头：`chat.headers` 为对话附加 `x-session-id`，用于提示缓存亲和。
 - 精简版不注册 `tool` 钩子，不向 Magpie 的 MCP 工具面添加 `qw_*` 工具。
+- 插件 options：`proxy`、`now`、`refreshReplayMs`、`usageCacheMs`、`catalogTtlMs`。
 
 ## 验证
 
@@ -32,8 +37,3 @@ magpie provider test qwenwork-intl
 ```
 exports=QwenWorkAuthPlugin,QwenWorkIntlAuthPlugin,_internal
 ```
-
-## 注意
-
-- 源仓库 `juyou1/magpie-qwenwork-connect` 的协议实现保留；本包在其上加入统一站点、修 imports、修 runtime 引用与 manifest 更名。
-- 运行时尚未做真实账号登录验证；装机后应先只测登录与列模型。

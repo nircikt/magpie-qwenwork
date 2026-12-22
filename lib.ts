@@ -70,11 +70,13 @@ export function credentialToAuthFields(cred: StoredCredential): Record<string, u
   const expiresMs = cred.expiresAt !== null ? Date.parse(cred.expiresAt) : NaN;
   const refreshExpiresMs =
     cred.refreshTokenExpiresAt !== null ? Date.parse(cred.refreshTokenExpiresAt) : NaN;
+  const gatewayOrigin = typeof cred.gatewayOrigin === 'string' ? cred.gatewayOrigin.trim() : '';
   return {
     access: cred.token,
     refresh: cred.refreshToken,
     ...(Number.isFinite(expiresMs) ? { expires: expiresMs } : {}),
     ...(Number.isFinite(refreshExpiresMs) ? { refreshTokenExpiresAt: refreshExpiresMs } : {}),
+    ...(gatewayOrigin !== '' ? { gatewayOrigin } : {}),
     accountId: cred.user.email ?? cred.user.username ?? cred.user.id ?? undefined,
     accountTarget: cred.accountTarget,
     userId: cred.user.id,

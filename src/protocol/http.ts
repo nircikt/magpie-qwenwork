@@ -2,6 +2,7 @@
  * Bounded Web Fetch response reading and adapter envelope unwrapping helpers.
  */
 
+import crypto from 'node:crypto';
 import { QwenError, QwenErrorCode, redactSecrets } from './errors.js';
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -137,6 +138,11 @@ export function unwrapAdapterData(payload: unknown, operation: string): Record<s
     return payload.data;
   }
   return payload;
+}
+
+/** Stable short fingerprint of a bearer token for diagnostics/log redaction. */
+export function fingerprintToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
 }
 
 export function pickRequestId(headers: Headers): string | undefined {

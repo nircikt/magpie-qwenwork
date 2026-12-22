@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## 1.2.0 — 2026-12-23
+
+**强化登录态续期与运行期稳定性：单飞刷新、自适应续期提前量、刷新令牌过期前置校验、额度/模型目录缓存与就地续期持久化。**
+
+### 新增与改进
+
+- `src/protocol/auth/refresh-coordinator.ts`：新增刷新协调器。同一 refresh token 的并发续期合并为一次网络请求；短时间内成功结果可回放给拿到旧快照的调用方，避免 refresh token 单次使用时并发换新导致登录态失效。
+- `src/protocol/auth/credentials.ts`：新增 `computeRefreshSkewMs`，按 JWT 有效期 30% 计算续期提前量（60s–48h）；`isTokenExpired` 同时检查 refresh token 过期时间，过期后不再发起无效刷新并直接标记 `signIn:'expired'`。
+- `src/protocol/transport.ts`：统一传输层，`options.proxy:'direct'` 时直连。POST 遇网络/代理错误自动回退直连；GET 重置与 T2 重试也走同一回退逻辑。
+- `src/protocol/catalog/catalog-cache.ts`：模型目录 TTL 缓存（默认 10 分钟）+ stale-while-revalidate 后台刷新，失效时回退到内置 provider models。
+- `src/protocol/account/usage-cache.ts`：额度响应 60s 缓存并合并并发请求；非鉴权失败短缓存 5s，鉴权失败不缓存。
+- `index.ts`：`auth.refresh` 走单飞刷新并返回 `refreshTokenExpiresAt`；`auth.loader`、`auth.usage`、`provider.models` 就地续期并持久化 `client.auth.set`；续期结果立即对当前请求可见；`gatewayOrigin` 持久化到认证记录；`auth.methods` 导入 token 时若 T1 已过期自动续期后再校验。
+- 新增 provider options：`now`、`refreshReplayMs`、`usageCacheMs`、`catalogTtlMs`。
+- `src/protocol/sse.ts`、`src/protocol/drivers/*`、`src/protocol/tools/web-search.ts`：删除未使用的旧协议实现。
+- `tests/features.test.ts`：新增 38 个用例覆盖刷新协调器、续期提前量、传输层回退、缓存、`auth.refresh`、`auth.usage`、`provider.models` 与身份切换。
+
+### 验证
+
+- `bun test tests`：53 pass / 0 fail（4 个测试文件）。
+
 ## 1.1.1 — 2026-12-23
 
 **修复：T1 续期链路把 3 参 transport 当 2 参 `fetch` 调用，导致刷新、设备码轮询、PAT 交换全部抛 `Invalid URL`，登录态到期后无法自动续期。**

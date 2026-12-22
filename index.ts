@@ -1,6 +1,5 @@
 /**
- * magpie / OpenCode provider plugin for QwenWork (千问办公), ported from
- * AlaIchhe/dsh-qwenwork-connect v2.0.0 (DSH plugin).
+ * magpie / OpenCode provider plugin for QwenWork (千问办公): 国内版 + 国际版.
  *
  * Two providers are exported:
  *   - QwenWorkAuthPlugin     → `qwenwork`      (国内版, gateway.qwenwork.cn)
@@ -22,18 +21,27 @@ import {
   pollDeviceToken,
 } from './src/protocol/auth/device-flow.js';
 import {
+  computeRefreshSkewMs,
   deriveIdentityScopeKey,
   isTokenExpired,
   normalizeCredential,
   type StoredCredential,
 } from './src/protocol/auth/credentials.js';
 import { exchangePersonalAccessToken } from './src/protocol/auth/pat-exchange.js';
-import { refreshDeviceToken } from './src/protocol/auth/token-refresh.js';
+import { refreshDeviceToken, type ParsedRefreshResponse } from './src/protocol/auth/token-refresh.js';
+import {
+  RefreshCoordinator,
+  isRefreshTokenExpired,
+  refreshLockKey,
+} from './src/protocol/auth/refresh-coordinator.js';
 import { MaasSessionBroker, normalizeDesktopSessionUuid } from './src/protocol/maas/session-broker.js';
 import { fetchChatModesV2 } from './src/protocol/catalog/chat-modes-v2.js';
-import { fetchAccountOverview } from './src/protocol/account/account-api.js';
+import { CatalogCache } from './src/protocol/catalog/catalog-cache.js';
+import { fetchAccountOverview, type AccountOverview } from './src/protocol/account/account-api.js';
+import { UsageCache } from './src/protocol/account/usage-cache.js';
 import { buildMaasRequestHeaders } from './src/protocol/headers.js';
 import { QwenError, QwenErrorCode, redactSecrets } from './src/protocol/errors.js';
+import { asWebFetch, makeFetch } from './src/protocol/transport.js';
 import { siteOf, type SiteId } from './src/shared/sites.js';
 import {
   authToCredential,
@@ -49,69 +57,7 @@ import {
 const ICON =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgdmlld0JveD0iMCAwIDM2IDM2IiBmaWxsPSJub25lIj4NCiAgPGRlZnM+DQogICAgPGxpbmVhckdyYWRpZW50IGlkPSJxdy1yaW5nLWdyYWQiIHgxPSI3IiB5MT0iNiIgeDI9IjI5IiB5Mj0iMzAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4NCiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiM0RjZFRjciIC8+DQogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiM3QjUyRUMiIC8+DQogICAgPC9saW5lYXJHcmFkaWVudD4NCiAgICA8bWFzayBpZD0icXctY3V0b3V0Ij4NCiAgICAgIDxyZWN0IHdpZHRoPSIzNiIgaGVpZ2h0PSIzNiIgZmlsbD0iI0ZGRkZGRiIgLz4NCiAgICAgIDxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSI1LjUiIGZpbGw9IiMwMDAwMDAiIC8+DQogICAgPC9tYXNrPg0KICA8L2RlZnM+DQogIDxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSIxMC41IiBmaWxsPSJ1cmwoI3F3LXJpbmctZ3JhZCkiIG1hc2s9InVybCgjcXctY3V0b3V0KSIgLz4NCiAgPHBhdGggZD0iTTIyLjIgMjIuMkwyNy44IDI3LjgiIHN0cm9rZT0iIzdCNTJFQyIgc3Ryb2tlLXdpZHRoPSIzLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgLz4NCiAgPGNpcmNsZSBjeD0iMjYuNSIgY3k9IjkuNSIgcj0iMi4yIiBmaWxsPSIjNEY2RUY3IiAvPg0KPC9zdmc+DQo=';
 
-type FetchImpl = (endpoint: string, url: string, init: RequestInit) => Promise<Response>;
-
-function isNetworkReset(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if (error.name === 'AbortError' || (error as any).code === 20) return false;
-  const text = `${(error as any).code ?? ''} ${error.message}`;
-  return /socket connection was closed|ECONNRESET|ECONNREFUSED|UND_ERR|fetch failed|EPIPE|ETIMEDOUT|TLS|handshake/i.test(
-    text,
-  );
-}
-
-/**
- * Build the transport for this plugin instance.
- * - `options.proxy === 'direct'`: always bypass the host HTTP(S)_PROXY.
- * - `options.proxy === 'proxy'`: always use it.
- * - default: use it, but retry an idempotent GET once with a direct connection
- *   when the proxy drops the socket before the reply (domestic gateways behind
- *   a foreign proxy commonly trip this).
- */
-function makeFetch(options: any): FetchImpl {
-  const directFetch = (url: string, init: RequestInit) =>
-    fetch(url, { ...(init as any), proxy: '' } as any);
-  const normalFetch = (url: string, init: RequestInit) => fetch(url, init);
-  const mode = options?.proxy;
-  if (mode === 'direct' || mode === 'off') {
-    return (_endpoint, url, init) => directFetch(url, init);
-  }
-  if (mode === 'proxy' || mode === 'on') {
-    return (_endpoint, url, init) => normalFetch(url, init);
-  }
-  return async (_endpoint, url, init) => {
-    try {
-      return await normalFetch(url, init);
-    } catch (error) {
-      const method = String(init?.method ?? 'GET').toUpperCase();
-      if (method === 'GET' && isNetworkReset(error)) return directFetch(url, init);
-      throw error;
-    }
-  };
-}
-
-/**
- * Adapter for protocol modules whose `fetchImpl` follows the standard
- * `fetch(input, init)` signature; routes them through the 3-arg transport
- * (proxy options + direct fallback) instead of passing the init object as URL.
- */
-function asWebFetch(fetchImpl: FetchImpl): typeof fetch {
-  return (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    let endpoint = '';
-    try {
-      endpoint = new URL(url).origin;
-    } catch {
-      /* keep empty endpoint for malformed URLs */
-    }
-    return fetchImpl(endpoint, url, init ?? {});
-  }) as typeof fetch;
-}
-
-function failed(error: unknown, signIn?: 'expired'): Error {
-  const message = redactSecrets(error, 300);
-  return signIn === undefined ? new Error(message) : expiredError(message);
-}
+const RECENT_REFRESH_WINDOW_MS = 10 * 60_000;
 
 function expiredError(message: string): Error {
   return Object.assign(new Error(message), { signIn: 'expired' });
@@ -124,39 +70,6 @@ function isAuthFailure(error: unknown): boolean {
   );
 }
 
-/** Refresh T1 and persist the merged record into the current account scope. */
-async function renewT1(
-  client: any,
-  providerId: string,
-  auth: MagpieAuth,
-  cred: StoredCredential,
-  siteId: SiteId,
-  webFetch: typeof fetch,
-): Promise<StoredCredential> {
-  const parsed = await refreshDeviceToken({
-    siteId,
-    endpoint: safeGatewayOrigin(cred, siteId),
-    credential: cred,
-    fetchImpl: webFetch,
-  });
-  const next: StoredCredential = {
-    ...cred,
-    token: parsed.token,
-    refreshToken: parsed.refreshToken ?? cred.refreshToken,
-    expiresAt: parsed.expiresAt,
-    refreshTokenExpiresAt: parsed.refreshTokenExpiresAt ?? cred.refreshTokenExpiresAt,
-  };
-  try {
-    await client?.auth?.set({
-      path: { id: providerId },
-      body: { ...auth, ...credentialToAuthFields(next) },
-    });
-  } catch {
-    /* persistence is best-effort; the refreshed token still serves this request */
-  }
-  return next;
-}
-
 function createSitePlugin(siteId: SiteId) {
   const site = siteOf(siteId);
   const providerId = site.provider;
@@ -165,12 +78,162 @@ function createSitePlugin(siteId: SiteId) {
     const client = input?.client;
     const fetchImpl = makeFetch(options);
     const webFetch = asWebFetch(fetchImpl);
+    const now: () => number = typeof options?.now === 'function' ? options.now : Date.now;
+    const refreshCoordinator = new RefreshCoordinator<ParsedRefreshResponse>({
+      replayMs: typeof options?.refreshReplayMs === 'number' ? options.refreshReplayMs : 60_000,
+      now,
+    });
+    const usageCache = new UsageCache<AccountOverview>({
+      ttlMs: typeof options?.usageCacheMs === 'number' ? options.usageCacheMs : 60_000,
+      now,
+    });
+    const catalogCache = new CatalogCache<Record<string, unknown>>({
+      ttlMs: typeof options?.catalogTtlMs === 'number' ? options.catalogTtlMs : 600_000,
+      now,
+    });
+    // Result of the most recent renewal, kept so the static auth snapshot held
+    // by the host (or a running request) sees the rotated tokens immediately.
+    let recentRefresh:
+      | { previousRefreshToken: string; next: StoredCredential; at: number }
+      | undefined;
 
     /** Current account credential, or undefined when signed out. */
     const currentCredential = async (getAuth: () => Promise<MagpieAuth | undefined>) => {
       const auth = await getAuth();
-      return { auth, cred: authToCredential(auth, siteId) };
+      let cred = authToCredential(auth, siteId);
+      if (
+        cred !== undefined &&
+        recentRefresh !== undefined &&
+        now() - recentRefresh.at < RECENT_REFRESH_WINDOW_MS &&
+        (cred.refreshToken === recentRefresh.previousRefreshToken ||
+          cred.refreshToken === recentRefresh.next.refreshToken)
+      ) {
+        cred = recentRefresh.next;
+      }
+      return { auth, cred };
     };
+
+    const mergeRefreshed = (
+      cred: StoredCredential,
+      parsed: ParsedRefreshResponse,
+    ): StoredCredential => ({
+      ...cred,
+      token: parsed.token,
+      refreshToken: parsed.refreshToken ?? cred.refreshToken,
+      expiresAt: parsed.expiresAt,
+      refreshTokenExpiresAt: parsed.refreshTokenExpiresAt ?? cred.refreshTokenExpiresAt,
+    });
+
+    const persistAuth = async (auth: MagpieAuth | undefined, next: StoredCredential) => {
+      if (auth === undefined) return;
+      try {
+        await client?.auth?.set({
+          path: { id: providerId },
+          body: { ...auth, ...credentialToAuthFields(next) },
+        });
+      } catch {
+        /* persistence is best-effort; the refreshed token still serves this request */
+      }
+    };
+
+    /**
+     * Refresh the T1 device token at most once per refresh-token value across
+     * all concurrent callers. Refresh tokens are single-use, so two racing
+     * renewals with the same token would log the account out.
+     */
+    const refreshSingleFlight = async (cred: StoredCredential): Promise<ParsedRefreshResponse> => {
+      const key = refreshLockKey(cred);
+      if (key === undefined) {
+        throw new QwenError(QwenErrorCode.REFRESH_REJECTED, '缺少 Refresh Token，请重新登录。');
+      }
+      if (isRefreshTokenExpired(cred, now())) {
+        throw new QwenError(QwenErrorCode.REFRESH_REJECTED, 'Refresh Token 已过期，请重新登录。');
+      }
+      return refreshCoordinator.run(key, () =>
+        refreshDeviceToken({
+          siteId,
+          endpoint: safeGatewayOrigin(cred, siteId),
+          credential: cred,
+          fetchImpl: webFetch,
+          now: now(),
+        }),
+      );
+    };
+
+    /** Refresh T1 and persist the merged record into the current account scope. */
+    const renewT1 = async (
+      auth: MagpieAuth | undefined,
+      cred: StoredCredential,
+    ): Promise<StoredCredential> => {
+      const parsed = await refreshSingleFlight(cred);
+      const next = mergeRefreshed(cred, parsed);
+      recentRefresh = { previousRefreshToken: cred.refreshToken, next, at: now() };
+      await persistAuth(auth, next);
+      return next;
+    };
+
+    /**
+     * Run an authenticated call with proactive renewal when the T1 is near
+     * expiry, plus one reactive renewal when the gateway rejects it.
+     */
+    const callWithRenewal = async <T>(
+      auth: MagpieAuth | undefined,
+      cred: StoredCredential,
+      call: (current: StoredCredential) => Promise<T>,
+    ): Promise<T> => {
+      let current = cred;
+      if (
+        auth !== undefined &&
+        cred.refreshToken !== '' &&
+        isTokenExpired(cred, computeRefreshSkewMs(cred), now())
+      ) {
+        current = await renewT1(auth, cred);
+      }
+      try {
+        return await call(current);
+      } catch (error) {
+        if (
+          isAuthFailure(error) &&
+          auth !== undefined &&
+          current.refreshToken !== '' &&
+          current.token === cred.token
+        ) {
+          const renewed = await renewT1(auth, current);
+          return call(renewed);
+        }
+        throw error;
+      }
+    };
+
+    const accountKey = (cred: StoredCredential): string =>
+      [
+        deriveIdentityScopeKey(cred, safeGatewayOrigin(cred, siteId)),
+        cred.loginDeviceId,
+        cred.user.email ?? cred.user.username ?? cred.user.id ?? '',
+      ].join('|');
+
+    const refreshCatalog = (
+      auth: MagpieAuth | undefined,
+      cred: StoredCredential,
+      key: string,
+    ): Promise<Record<string, unknown>> =>
+      catalogCache.singleflight(key, async () => {
+        const mapped = await callWithRenewal(auth, cred, async (current) => {
+          const snapshot = await fetchChatModesV2({
+            siteId,
+            endpoint: safeGatewayOrigin(current, siteId),
+            token: current.token,
+            fetchImpl,
+          });
+          const result = mapCatalog(snapshot);
+          if (result === undefined) {
+            throw new QwenError(QwenErrorCode.CATALOG_SCHEMA_INVALID, '模型目录为空。');
+          }
+          return result;
+        });
+        catalogCache.set(key, mapped);
+        return mapped;
+      });
 
     return {
       // ---- provider & pre-login models ------------------------------------
@@ -287,25 +350,13 @@ function createSitePlugin(siteId: SiteId) {
                 return { type: 'failed', error: redactSecrets(error, 300) };
               }
               // Expired access token: renew immediately when a refresh token is given.
-              if (isTokenExpired(cred)) {
+              if (isTokenExpired(cred, computeRefreshSkewMs(cred), now())) {
                 if (cred.refreshToken === '') {
                   return { type: 'failed', error: 'Access Token 已过期，且未提供 Refresh Token' };
                 }
                 try {
-                  const parsed = await refreshDeviceToken({
-                    siteId,
-                    endpoint: site.gateway,
-                    credential: cred,
-                    fetchImpl: webFetch,
-                    signal: opts?.signal,
-                  });
-                  cred = {
-                    ...cred,
-                    token: parsed.token,
-                    refreshToken: parsed.refreshToken ?? cred.refreshToken,
-                    expiresAt: parsed.expiresAt,
-                    refreshTokenExpiresAt: parsed.refreshTokenExpiresAt ?? cred.refreshTokenExpiresAt,
-                  };
+                  const parsed = await refreshSingleFlight(cred);
+                  cred = mergeRefreshed(cred, parsed);
                 } catch (error) {
                   return {
                     type: 'failed',
@@ -317,7 +368,7 @@ function createSitePlugin(siteId: SiteId) {
               try {
                 const ov = await fetchAccountOverview({
                   siteId,
-                  endpoint: site.gateway,
+                  endpoint: safeGatewayOrigin(cred, siteId),
                   token: cred.token,
                   fetchImpl,
                   signal: opts?.signal,
@@ -350,7 +401,7 @@ function createSitePlugin(siteId: SiteId) {
               return {
                 type: 'success',
                 ...credentialToAuthFields(cred),
-                gatewayOrigin: site.gateway,
+                gatewayOrigin: safeGatewayOrigin(cred, siteId),
               };
             },
           },
@@ -358,20 +409,35 @@ function createSitePlugin(siteId: SiteId) {
 
         // ---- per-request transport -----------------------------------------
         async loader(getAuth: () => Promise<MagpieAuth | undefined>) {
-          const { cred } = await currentCredential(getAuth);
-          if (cred === undefined) return {};
+          let live = await currentCredential(getAuth);
+          if (live.cred === undefined) return {};
+
+          // Renew before minting a T2 session so the session never binds to a
+          // T1 that is about to expire mid-flight.
+          if (
+            live.cred.refreshToken !== '' &&
+            isTokenExpired(live.cred, computeRefreshSkewMs(live.cred), now())
+          ) {
+            try {
+              const next = await renewT1(live.auth, live.cred);
+              live = { auth: live.auth, cred: next };
+            } catch (error) {
+              if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));
+            }
+          }
+          const cred = live.cred;
 
           // Account-scoped broker: never share T2 state across accounts.
           const broker = new MaasSessionBroker({
             siteId,
             getHostToken: async () => {
-              const live = await currentCredential(getAuth);
-              if (live.cred === undefined) throw expiredError('QwenWork 登录已失效');
-              const endpoint = safeGatewayOrigin(live.cred, siteId);
+              const current = await currentCredential(getAuth);
+              if (current.cred === undefined) throw expiredError('QwenWork 登录已失效');
+              const endpoint = safeGatewayOrigin(current.cred, siteId);
               return {
-                token: live.cred.token,
+                token: current.cred.token,
                 endpoint,
-                identityScopeKey: deriveIdentityScopeKey(live.cred, endpoint),
+                identityScopeKey: deriveIdentityScopeKey(current.cred, endpoint),
               };
             },
             fetchImpl,
@@ -395,14 +461,17 @@ function createSitePlugin(siteId: SiteId) {
                 headers.get('x-session-id') ??
                 normalizeDesktopSessionUuid('magpie-default-session')!;
 
-              let live = await currentCredential(getAuth);
-              if (live.cred === undefined) throw expiredError('QwenWork 登录已失效');
-              // OpenCode compatibility: magpie's refresh hook normally handles
-              // this, but keep an in-fetch expiry check as well.
-              if (isTokenExpired(live.cred) && live.cred.refreshToken !== '') {
+              let current = await currentCredential(getAuth);
+              if (current.cred === undefined) throw expiredError('QwenWork 登录已失效');
+              // The host's refresh hook normally handles this; keep an
+              // in-fetch expiry check as well for long-lived loaders.
+              if (
+                current.cred.refreshToken !== '' &&
+                isTokenExpired(current.cred, computeRefreshSkewMs(current.cred), now())
+              ) {
                 try {
-                  const next = await renewT1(client, providerId, live.auth!, live.cred, siteId, webFetch);
-                  live = { auth: live.auth, cred: next };
+                  const next = await renewT1(current.auth, current.cred);
+                  current = { auth: current.auth, cred: next };
                 } catch (error) {
                   if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));
                 }
@@ -435,12 +504,9 @@ function createSitePlugin(siteId: SiteId) {
           const cred = authToCredential(auth, siteId);
           if (cred === undefined || cred.refreshToken === '') return undefined;
           try {
-            const parsed = await refreshDeviceToken({
-              siteId,
-              endpoint: safeGatewayOrigin(cred, siteId),
-              credential: cred,
-              fetchImpl: webFetch,
-            });
+            const parsed = await refreshSingleFlight(cred);
+            const next = mergeRefreshed(cred, parsed);
+            recentRefresh = { previousRefreshToken: cred.refreshToken, next, at: now() };
             const expiresMs = parsed.expiresAt !== null ? Date.parse(parsed.expiresAt) : NaN;
             const refreshExpiresMs =
               parsed.refreshTokenExpiresAt !== null ? Date.parse(parsed.refreshTokenExpiresAt) : NaN;
@@ -458,15 +524,23 @@ function createSitePlugin(siteId: SiteId) {
 
         // ---- quota / plan ----------------------------------------------------
         async usage(getAuth: () => Promise<MagpieAuth | undefined>) {
-          const { cred } = await currentCredential(getAuth);
+          const { auth, cred } = await currentCredential(getAuth);
           if (cred === undefined) return { windows: [] };
           try {
-            const overview = await fetchAccountOverview({
-              siteId,
-              endpoint: safeGatewayOrigin(cred, siteId),
-              token: cred.token,
-              fetchImpl,
-            });
+            const key = accountKey(cred);
+            const overview = await usageCache.get(
+              key,
+              () =>
+                callWithRenewal(auth, cred, (current) =>
+                  fetchAccountOverview({
+                    siteId,
+                    endpoint: safeGatewayOrigin(current, siteId),
+                    token: current.token,
+                    fetchImpl,
+                  }),
+                ),
+              { shouldCacheError: (error) => !isAuthFailure(error) },
+            );
             return overviewToUsage(overview);
           } catch (error) {
             if (isAuthFailure(error)) {
@@ -481,17 +555,22 @@ function createSitePlugin(siteId: SiteId) {
       provider: {
         id: providerId,
         async models(provider: any, ctx?: { auth?: MagpieAuth }) {
-          const cred = authToCredential(ctx?.auth, siteId);
+          const auth = ctx?.auth;
+          const cred = authToCredential(auth, siteId);
           if (cred === undefined) return provider.models;
-          try {
-            const snapshot = await fetchChatModesV2({
-              siteId,
-              endpoint: safeGatewayOrigin(cred, siteId),
-              token: cred.token,
-              fetchImpl,
+          const key = accountKey(cred);
+          const cached = catalogCache.get(key);
+          if (cached !== undefined) {
+            if (catalogCache.isFresh(key)) return cached.value;
+            // Stale-while-revalidate: serve the last good catalog and refresh
+            // in the background (coalesced with any other caller).
+            void refreshCatalog(auth, cred, key).catch((error) => {
+              if (isAuthFailure(error)) catalogCache.delete(key);
             });
-            const mapped = mapCatalog(snapshot);
-            return mapped ?? provider.models;
+            return cached.value;
+          }
+          try {
+            return await refreshCatalog(auth, cred, key);
           } catch (error) {
             if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));
             return provider.models;

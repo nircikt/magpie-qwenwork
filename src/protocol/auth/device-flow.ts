@@ -244,14 +244,16 @@ export async function startDeviceLogin(options: {
 function cancellableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(new Error('login aborted'));
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(new Error('login aborted'));
+    };
+    timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
       resolve();
     }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error('login aborted'));
-    };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
