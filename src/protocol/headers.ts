@@ -40,6 +40,19 @@ export function buildGatewayClientHeaders(
   };
 }
 
+export const GROWTH_CARD_USER_AGENT = 'QoderWork';
+
+export function buildGrowthCardHeaders(
+  site: SitePreset,
+  opts: { readonly token?: string } = {},
+): Record<string, string> {
+  return {
+    ...buildGatewayClientHeaders(site, opts),
+    'Content-Type': 'application/json',
+    'User-Agent': GROWTH_CARD_USER_AGENT,
+  };
+}
+
 export interface MaasRequestHeaderParams {
   readonly token: string;
   readonly sessionId: string;

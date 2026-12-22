@@ -5,10 +5,11 @@
  *   - QwenWorkAuthPlugin     → `qwenwork`      (国内版, gateway.qwenwork.cn)
  *   - QwenWorkIntlAuthPlugin → `qwenwork-intl` (国际版, gateway.qwenwork.ai)
  *
- * Auth: official OAuth device flow (PKCE) or PAT exchange → T1 device token.
- * Requests: T1 → per-session T2 MaaS Bearer via MaasSessionBroker, then the
- * AI SDK talks to the MaaS gateway in each model's native protocol
- * (Anthropic Messages / OpenAI Chat Completions / OpenAI Responses).
+ * Auth: official OAuth device flow (PKCE) or PAT exchange → T1 device token,
+ * with single-flight renewal and persistent credential rotation.
+ * Requests: T1 → per-session T2 MaaS Bearer via MaasSessionBroker, then SSE
+ * passthrough to the MaaS gateway. Daily check-in confirms the automatically
+ * issued daily credit bucket and claims the growth-card reward when offered.
  *
  * Only the two plugin functions are exported from this entry — magpie treats
  * every exported function as a plugin. Pure helpers live in ./lib.ts.
@@ -37,8 +38,14 @@ import {
 import { MaasSessionBroker, normalizeDesktopSessionUuid } from './src/protocol/maas/session-broker.js';
 import { fetchChatModesV2 } from './src/protocol/catalog/chat-modes-v2.js';
 import { CatalogCache } from './src/protocol/catalog/catalog-cache.js';
-import { fetchAccountOverview, type AccountOverview } from './src/protocol/account/account-api.js';
+import { fetchAccountOverview, fetchWalletsPayload, type AccountOverview } from './src/protocol/account/account-api.js';
 import { UsageCache } from './src/protocol/account/usage-cache.js';
+import {
+  dailyWalletCredits,
+  nextShanghaiMidnight,
+  runGrowthCardCheckin,
+  type CheckinResult,
+} from './src/protocol/account/checkin.js';
 import { buildMaasRequestHeaders } from './src/protocol/headers.js';
 import { QwenError, QwenErrorCode, redactSecrets } from './src/protocol/errors.js';
 import { asWebFetch, makeFetch } from './src/protocol/transport.js';
@@ -547,6 +554,61 @@ function createSitePlugin(siteId: SiteId) {
               return { error: redactSecrets(error, 300), signIn: 'expired', windows: [] };
             }
             return { error: redactSecrets(error, 300), windows: [] };
+          }
+        },
+
+        // ---- daily credit check-in ------------------------------------------
+        async checkin(getAuth: () => Promise<MagpieAuth | undefined>): Promise<CheckinResult> {
+          const { auth, cred } = await currentCredential(getAuth);
+          const until = new Date(nextShanghaiMidnight(now())).toISOString();
+          if (cred === undefined) {
+            return { outcome: 'inactive', until, message: '未登录，无法核对今日积分或签到' };
+          }
+          try {
+            return await callWithRenewal(auth, cred, async (current) => {
+              const endpoint = safeGatewayOrigin(current, siteId);
+              const [wallets, growth] = await Promise.all([
+                fetchWalletsPayload({
+                  siteId,
+                  endpoint,
+                  token: current.token,
+                  fetchImpl,
+                }).then(
+                  (payload) => ({ ok: true as const, credits: dailyWalletCredits(payload, now()) }),
+                  (error: unknown) => ({ ok: false as const, error }),
+                ),
+                runGrowthCardCheckin({
+                  siteId,
+                  endpoint,
+                  token: current.token,
+                  fetchImpl,
+                  nowMs: now(),
+                }),
+              ]);
+              if (growth.kind === 'result') return growth.result;
+              if (!wallets.ok) {
+                return {
+                  outcome: 'failed',
+                  until,
+                  message: `核对今日积分失败：${redactSecrets(wallets.error, 200)}`,
+                };
+              }
+              if (wallets.credits > 0) {
+                return {
+                  outcome: 'done',
+                  until,
+                  message: `今日积分已自动发放（当日钱包 ${wallets.credits}），无需手动签到`,
+                };
+              }
+              return {
+                outcome: 'inactive',
+                until,
+                message: '上游未开放手动签到接口；今日积分由服务端 00:00 自动发放，当前未到账或已用尽',
+              };
+            });
+          } catch (error) {
+            if (isAuthFailure(error)) throw expiredError(redactSecrets(error, 300));
+            return { outcome: 'failed', until, message: redactSecrets(error, 300) };
           }
         },
       },

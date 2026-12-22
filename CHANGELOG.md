@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## 1.3.0 — 2026-12-23
+
+**新增每日签到：`auth.checkin` 钩子接入 magpie 每日签到调度，核对服务端自动发放的当日积分，并在成长卡活动开放时自动领取。**
+
+### 新增
+
+- `src/protocol/account/checkin.ts`：成长卡 `/sash/api/v1/me/daily-check-in/status|claim` 探测与领取（状态 `CLAIMABLE/CLAIMED_TODAY/DISABLED/NOT_STARTED/ENDED`、结果 `CLAIMED/ALREADY_CLAIMED`），404/405/501 视为活动未部署；按 UTC+8 次日 0 点过滤 `active_wallets.wallets[].valid_to` 汇总当日积分。
+- `src/protocol/headers.ts`：新增 `buildGrowthCardHeaders`，签到请求使用成长卡客户端标识。
+- `src/protocol/account/account-api.ts`：导出 `adapterGet` 并新增 `fetchWalletsPayload`。
+- `index.ts`：新增 `auth.checkin(getAuth)`，复用 `callWithRenewal` 单飞续期与持久化；映射宿主 7 种 outcome，返回 `credit`/`streak`/`until`（UTC+8 次日 0 点）；鉴权失败抛出 `signIn:'expired'`。
+- `tests/checkin.test.ts`：新增签到单测（钱包日切汇总、成长卡状态/领取、404 自动发放回退、401 续期与 outcome 映射）。
+- `README.md`：补充每日签到说明与开启方式。
+
+### 验证
+
+- `bun test tests`：69 个测试、5 个文件全部通过（含新增 16 个签到测试）。
+
 ## 1.2.0 — 2026-12-23
 
 **强化登录态续期与运行期稳定性：单飞刷新、自适应续期提前量、刷新令牌过期前置校验、额度/模型目录缓存与就地续期持久化。**

@@ -51,7 +51,7 @@ export interface AccountOverview {
   readonly wallets: WalletBreakdown;
 }
 
-async function adapterGet(options: {
+export async function adapterGet(options: {
   readonly siteId: SiteId;
   readonly endpoint: string;
   readonly pathname: string;
@@ -200,6 +200,17 @@ export function parseAccountContextPayload(
     },
     wallets,
   };
+}
+
+export async function fetchWalletsPayload(options: {
+  readonly siteId: SiteId;
+  readonly endpoint: string;
+  readonly token: string;
+  readonly fetchImpl: (endpoint: string, url: string, init: RequestInit) => Promise<Response>;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}): Promise<unknown> {
+  return adapterGet({ ...options, pathname: USER_WALLETS_PATH });
 }
 
 export async function fetchAccountOverview(options: {
